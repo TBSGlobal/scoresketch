@@ -3,22 +3,32 @@
 Turn a voice note, a piano recording or a whole song into sheet music you can edit and play back.
 
 ```
-audio ─┬─ melody (browser) ── YIN pitch tracking ──────────────────────────┐
-       └─ server ─┬─ melody ── Basic Pitch → one line                      │
-                  ├─ piano  ── Basic Pitch (polyphonic) → right/left hand  ├→ quantize → engrave (VexFlow)
-                  └─ song   ── Demucs → vocals / other / bass stems        │    → edit → play → MusicXML / MIDI
-                               → Basic Pitch per stem                      ┘
+audio ─┬─ in the browser (default, free to host)
+       │    ├─ melody (quick) ── YIN pitch tracking ─────────────────────────┐
+       │    └─ melody / piano / song ── Basic Pitch (ONNX, onnxruntime-web) ─┤
+       └─ optional Python server                                            ├→ quantize → engrave (VexFlow)
+            ├─ melody / piano ── Basic Pitch                                │    → edit → play → MusicXML / MIDI
+            └─ song ── Demucs stems → Basic Pitch per stem ─────────────────┘
 ```
 
-| Mode | Where it runs | Output |
+| Mode | In the browser (static site) | With the server |
 |---|---|---|
-| A melody (quick) | In the browser, no server needed | One staff |
-| A melody (AI) | Server: Basic Pitch | One staff |
-| Piano | Server: Basic Pitch | Grand staff (treble and bass) with chords |
-| A full song | Server: Demucs + Basic Pitch | Vocals, Keys/Guitar (grand staff), Bass |
-| Not sure | Server | Picks one of the above from how many notes sound at once and how much percussion there is |
+| A melody (quick) | YIN pitch tracking | same |
+| A melody (AI) | Basic Pitch, top line | Basic Pitch, top line |
+| Piano or guitar | Basic Pitch, split into a grand staff | same |
+| A full song | Basic Pitch on the whole mix: top line → Melody, lowest line → Bass, the rest → Accompaniment | Demucs separates vocals, bass and other instruments first, then Basic Pitch per stem (much cleaner) |
+| Not sure | Picks melody or piano by how many notes sound at once | Also detects songs by percussion |
 
-Drums are separated out but not written down yet.
+Audio never leaves the device in the browser modes. Drums are not written down yet.
+
+## Live site (Vercel)
+
+`web/` is a static site with no build step: Basic Pitch runs in the browser through onnxruntime-web
+(`web/ort/`, MIT) with Spotify's model (`web/models/nmp.onnx`, Apache-2.0). The Vercel project uses
+`web` as its root directory, so every push to `main` redeploys it.
+
+If the page is served by the Python server (same origin), or opened with `?api=https://your-server/`,
+the AI modes use the server instead, which adds Demucs separation for full songs.
 
 ## Run it
 
@@ -40,7 +50,7 @@ docker run -p 8000:8000 scoresketch
 The server also serves the web app. If the web app is hosted somewhere else, point it at the API with
 `?api=https://your-server/`. The API allows any origin by default; set `SCORESKETCH_CORS` to restrict it.
 
-Opening `web/index.html` without the server still works, but only the quick melody mode is available.
+Without the server, serve `web/` with any static file server (`python -m http.server -d web`); every mode works, and full songs are read without separation.
 
 ### API
 

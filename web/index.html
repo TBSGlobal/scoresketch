@@ -86,10 +86,10 @@ kbd{font:600 12px/1 Figtree,sans-serif;border:1px solid var(--line);border-botto
   <div class="modes" id="modes" role="radiogroup" aria-label="What is in the recording">
     <span class="lbl">The recording is</span>
     <button class="mode on" data-m="browser" role="radio" aria-checked="true">A melody (quick, in browser)</button>
-    <button class="mode" data-m="melody" role="radio" disabled>A melody (AI)</button>
-    <button class="mode" data-m="piano" role="radio" disabled>Piano</button>
-    <button class="mode" data-m="song" role="radio" disabled>A full song</button>
-    <button class="mode" data-m="auto" role="radio" disabled>Not sure</button>
+    <button class="mode" data-m="melody" role="radio">A melody (AI)</button>
+    <button class="mode" data-m="piano" role="radio">Piano or guitar</button>
+    <button class="mode" data-m="song" role="radio">A full song</button>
+    <button class="mode" data-m="auto" role="radio">Not sure</button>
   </div>
   <div class="drop" id="drop">
     <label class="btn pri" for="file">Upload audio</label>
@@ -175,10 +175,11 @@ kbd{font:600 12px/1 Figtree,sans-serif;border:1px solid var(--line);border-botto
       </div>
     </section>
   </div>
-  <p class="note" id="foot">Quick melody mode runs in your browser and your audio is not uploaded. Piano and full-song modes send the file to the ScoreSketch server you run. Changing tempo, grid or time signature re-reads the recording and replaces your edits (Undo brings them back).</p>
+  <p class="note" id="foot">Every mode runs in your browser, including the AI (Spotify's Basic Pitch), so your audio never leaves your device. The first AI use downloads about 12 MB once. Without a ScoreSketch server, full-song mode reads the whole mix instead of separating the instruments first. Changing tempo, grid or time signature re-reads the recording and replaces your edits (Undo brings them back).</p>
 </div></main>
 <div id="toast" role="status"></div>
 <script src="vexflow.js"></script>
+<script src="basicpitch.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -260,21 +261,22 @@ function detectKey(){
 /* ---------- score model: parts → events → measures ---------- */
 const L=()=>({'4/4':16,'3/4':12,'2/4':8,'6/8':12})[st.ts];
 const beatU=()=>st.ts==='6/8'?6:4;
-function quantizePart(notes){
+function quantizePart(notes,line){
   const u=15/st.bpm,g=st.grid;
   const q=notes.map(n=>({s:Math.round((n[0]-st.origin)/u/g)*g,e:Math.round((n[1]-st.origin)/u/g)*g,m:n[2]})).filter(x=>x.s>=0).sort((a,b)=>a.s-b.s||a.m-b.m);
   const G=[];q.forEach(x=>{const l=G[G.length-1];if(l&&l.s===x.s){if(!l.m.includes(x.m))l.m.push(x.m);l.e=Math.max(l.e,x.e)}else G.push({s:x.s,e:x.e,m:[x.m]})});
   const ev=[];let pos=0;
   G.forEach((x,i)=>{const nx=G[i+1],s=Math.max(x.s,pos);if(nx&&s>=nx.s)return;
     let e=Math.max(x.e,s+g);if(nx){if(nx.s-e<=2)e=nx.s;e=Math.min(e,nx.s)}
-    if(s>pos)ev.push({m:[],d:s-pos});ev.push({m:x.m.sort((a,b)=>a-b).slice(-6),d:e-s});pos=e});
+    if(s>pos)ev.push({m:[],d:s-pos});x.m.sort((a,b)=>a-b);ev.push({m:line==='top'?x.m.slice(-1):line==='bottom'?x.m.slice(0,1):x.m.slice(-6),d:e-s});pos=e});
   return ev}
 function equalize(){
   const Lm=L();
   st.parts.forEach(p=>{while(p.events.length>1&&!p.events[p.events.length-1].m.length)p.events.pop();if(!p.events.length)p.events.push({m:[],d:Lm})});
   const len=p=>p.events.reduce((a,e)=>a+e.d,0),tot=Math.ceil(Math.max(...st.parts.map(len))/Lm)*Lm;
   st.parts.forEach(p=>{const pad=tot-len(p);if(pad>0)p.events.push({m:[],d:pad})})}
-function quantizeAll(){st.parts.forEach(p=>p.events=quantizePart(p.notes));equalize()}
+const lineOf=p=>p.inst==='bass'?'bottom':p.inst==='voice'?'top':null;
+function quantizeAll(){st.parts.forEach(p=>p.events=quantizePart(p.notes,lineOf(p)));equalize()}
 const DUR=[[16,'w',0],[12,'h',1],[8,'h',0],[6,'q',1],[4,'q',0],[3,'8',1],[2,'8',0],[1,'16',0]];
 function fits(v,p,dot){const Lm=L(),b=beatU(),base=dot?v*2/3:v;
   if(p%Math.min(base,b))return false;
@@ -311,7 +313,7 @@ function chords(all){
     return prev=best})}
 
 /* ---------- engraving ---------- */
-const short=n=>n.replace(/ (RH|LH)$/,'').replace('Keys/Guitar','Keys');
+const short=n=>n.replace(/ (RH|LH)$/,'').replace('Keys/Guitar','Keys').replace('Accompaniment','Acc.');
 function render(){
   const box=$('#score');
   if(!VF){box.innerHTML='<div class="empty">The notation engine did not load. Reload the page to try again.</div>';return}
@@ -479,7 +481,7 @@ function fromServer(res,name){
   while(bpm&&bpm<60)bpm*=2;while(bpm>180)bpm/=2;
   const beat=60/(bpm||100),f=on[0]||0;let origin=f;
   if(res.beats&&res.beats.length){let b=res.beats.reduce((a,x)=>Math.abs(x-f)<Math.abs(a-f)?x:a);if(b>f+.06)b-=Math.ceil((b-f-.06)/beat)*beat;origin=b}
-  else{const t=tempoFit(lead,bpm||undefined);bpm=t.bpm;origin=t.origin}
+  else{const u=[];on.forEach(t=>{if(!u.length||t-u[u.length-1]>.06)u.push(t)});const t=tempoFit(u.length>2?u:lead,bpm||undefined);bpm=t.bpm;origin=t.origin}
   st.bpm=Math.round(bpm||100);st.origin=origin;
   if(res.parts.length>1)$('#back').value='none';
   setResult(res.parts,name,null);
@@ -496,7 +498,13 @@ async function loadFile(f){
   if(!f)return;st.file=f;$('#rerun').hidden=false;status('Opening '+f.name+'…',0);
   let buf=null;try{buf=await A().decodeAudioData(await f.arrayBuffer())}catch{}
   if(st.mode==='browser'){if(!buf)return status('I could not open "'+f.name+'". Try MP3, WAV, M4A or OGG/Opus.');return analyseBrowser(buf,f.name)}
-  stop();st.audio=buf;return serverRun(f)}
+  stop();st.audio=buf;if(st.server)return serverRun(f);if(!buf)return status('I could not open "'+f.name+'". Try MP3, WAV, M4A or OGG/Opus.');return browserAI(buf,f.name)}
+async function browserAI(buf,name){
+  const t0=Date.now();status('Loading the AI model…',0);
+  try{await BasicPitch.load();const res=await BasicPitch.transcribe(buf,st.mode,p=>status('Finding the notes with AI…',p));
+    res.seconds=((Date.now()-t0)/1000).toFixed(1);res.beats=null;res.bpm=0;fromServer(res,name);
+    $('#stxt').textContent=$('#stxt').textContent.replace('on the server','in your browser')+(res.mode==='song'?' · whole mix, no instrument separation':'')}
+  catch(e){status('The AI could not read "'+name+'": '+(e&&e.message||e))}}
 function demoBuffer(){
   const sr=22050,e=60/92/2,tune=[[67,2],[71,1],[74,1],[76,2],[74,2],[72,3],[71,1],[69,4],[71,2],[74,1],[79,1],[78,2],[76,2],[74,6],[0,2],[76,2],[72,1],[76,1],[74,2],[71,2],[72,2],[69,1],[72,1],[71,2],[67,2],[69,3],[66,1],[67,2],[71,2],[67,8]];
   const total=tune.reduce((a,b)=>a+b[1],0)*e+.8,c=new(window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,Math.ceil(total*sr),sr),buf=c.createBuffer(1,Math.ceil(total*sr),sr),d=buf.getChannelData(0);
@@ -560,10 +568,10 @@ async function checkServer(){
   if(!/^https?:$/.test(location.protocol)&&!API)return noServer();
   try{const c=new AbortController(),t=setTimeout(()=>c.abort(),3000),r=await fetch(API+'api/health',{signal:c.signal});clearTimeout(t);
     const j=await r.json();if(!j.ok)throw 0;st.server=true;st.song=!!j.song;
-    $$('#modes .mode').forEach(b=>{b.disabled=b.dataset.m==='song'&&!st.song});
+    
     $('#hint').textContent='or drop an audio file here · AI server connected'+(st.song?'':' (full-song mode is not installed)')}
   catch{noServer()}}
-function noServer(){$('#hint').textContent='or drop an audio file here · piano and full-song modes need the ScoreSketch server (see README)'}
+function noServer(){$('#hint').textContent='or drop an audio file here · the AI runs privately in your browser'}
 
 /* ---------- wiring ---------- */
 const KS=$('#key');KS.innerHTML='<option value="auto">Auto</option>'+MAJ.map((n,i)=>`<option value="${i-6}:0">${n} major</option>`).join('')+MIN.map((n,i)=>`<option value="${i-6}:1">${n} minor</option>`).join('');
