@@ -1,0 +1,5 @@
+# Optional: full-song mode (instrument separation with Demucs).
+# CPU wheels:  pip install -r server/requirements-song.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.2
+torchaudio>=2.2
+demucs==4.1.0
